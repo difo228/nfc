@@ -64,6 +64,11 @@ h2{font-size:19px;margin:0;letter-spacing:-.01em}
 .chip[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-ink)}
 textarea,.inp{width:100%;border:1.5px solid var(--line);border-radius:14px;padding:12px 14px;background:var(--card);font-size:15px;resize:none}
 textarea:focus,.inp:focus{outline:none;border-color:var(--accent)}
+/* телефон: «+7» вписан, дальше — 10 цифр */
+.phone-f{display:flex;align-items:center;gap:.38em;cursor:text;font-variant-numeric:tabular-nums}
+.phone-f input{flex:1;min-width:0;border:0;padding:0;background:none;outline:none;font-size:16px}
+.phone-f input::placeholder{color:var(--muted);opacity:.75}
+.phone-f:focus-within{border-color:var(--accent)}
 .btns{display:grid;gap:10px;margin-top:auto;padding-top:6px}
 .btn{width:100%;padding:15px;border-radius:16px;background:var(--accent);color:var(--accent-fg);font-weight:700;font-size:16px}
 .btn.sec{background:var(--soft);color:var(--ink)}
@@ -233,6 +238,25 @@ function face(r){const m={1:'M15 33 Q24 25 33 33',2:'M16 32 Q24 28 32 32',3:'M16
 function toast(x){const e=document.getElementById('toast');e.textContent=x;e.classList.add('on');clearTimeout(toast._t);toast._t=setTimeout(()=>e.classList.remove('on'),2200)}
 const $=s=>document.querySelector(s);
 
+// ===== Телефон: «+7» уже вписан, человек набирает 10 цифр (777 777 7777) =====
+const formatPhone=d=>[d.slice(0,3),d.slice(3,6),d.slice(6,10)].filter(Boolean).join(' ');
+const fullPhone=d=>d?'+7 '+formatPhone(d):'';
+// понимает «8 777…», «+7 777…» и «7 777…», если номер вставлен целиком; typed — нажата одна клавиша
+function parsePhone(raw,prev='',typed=false){
+  const d=String(raw).replace(/\D/g,'');
+  if(typed){if(!prev&&d==='8')return'';return d.length>10?prev:d}
+  if(/^\s*\+\s*7/.test(raw)||(d.length>10&&/^[78]/.test(d)))return d.slice(1,11);
+  return d.slice(0,10);
+}
+function phoneInput(e){   // форматирует на лету, курсор остаётся после той же цифры
+  const el=e.target,raw=el.value,dg=s=>s.replace(/\D/g,''),type=e.inputType||'';
+  const typed=/^insert/.test(type)&&!/Paste|Replacement|Drop/.test(type)&&dg(raw).length-G.phone.length===1;
+  const next=parsePhone(raw,G.phone,typed),text=formatPhone(next);
+  let n=dg(raw.slice(0,el.selectionStart??raw.length)).length-(dg(raw).length-next.length),pos=0;
+  while(pos<text.length&&n>0){if(/\d/.test(text[pos]))n--;pos++}
+  el.value=text;el.setSelectionRange(pos,pos);G.phone=next;
+}
+
 // ===== Сохранение отзыва =====
 // claude.ai: db (reviews/<id>, телефон отдельно в contacts/<uid>/items/<id>, видит только владелец); свой хостинг: CONFIG.endpoint
 let chain=Promise.resolve();
@@ -244,9 +268,9 @@ async function saveReview(final){
   if(DB){try{
     if(!G.stored){await DB.doc('reviews/'+G.rid).set(doc);G.stored=true}
     else await DB.doc('reviews/'+G.rid).update({chips:doc.chips,comment:doc.comment,hasContact:doc.hasContact});
-    if(final&&doc.hasContact&&UID)await DB.doc('contacts/'+UID+'/items/'+G.rid).set({phone:G.phone.slice(0,30),consent:true,t:Date.now(),review:G.rid});
+    if(final&&doc.hasContact&&UID)await DB.doc('contacts/'+UID+'/items/'+G.rid).set({phone:fullPhone(G.phone),consent:true,t:Date.now(),review:G.rid});
     ok=true}catch(e){ok=false}}
-  if(!DB&&CONFIG.endpoint){try{await fetch(CONFIG.endpoint,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain'},body:JSON.stringify({id:G.rid,...doc,chipsText:doc.chips.map(k=>chipName(G.zone,k,'ru')).join(', '),phone:final&&doc.hasContact?G.phone.slice(0,30):''})});ok=true}catch(e){}}
+  if(!DB&&CONFIG.endpoint){try{await fetch(CONFIG.endpoint,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain'},body:JSON.stringify({id:G.rid,...doc,chipsText:doc.chips.map(k=>chipName(G.zone,k,'ru')).join(', '),phone:final&&doc.hasContact?fullPhone(G.phone):''})});ok=true}catch(e){}}
   G.saveOk=ok;return ok;
 }
 
@@ -275,9 +299,9 @@ function renderGuest(){
      <textarea id="cmt" rows="3" maxlength="600" placeholder="${esc(t('commentPh'))}" aria-label="${esc(t('commentPh'))}">${esc(G.comment)}</textarea>
      <div class="btns"><button type="button" class="btn" id="send">${esc(t('send'))}</button><button type="button" class="btn sec" id="skip">${esc(t('skip'))}</button></div>`;
   }else if(G.step==='contact'){
-    const okP=G.phone.replace(/\D/g,'').length>=10&&G.consent;
+    const okP=G.phone.length===10&&G.consent;
     body=`<h1 style="font-size:23px">${esc(t('contactQ'))}</h1>
-     ${G.contact?`<input class="inp" id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 7__ ___ __ __" aria-label="${esc(t('phoneLbl'))}" value="${esc(G.phone)}">
+     ${G.contact?`<label class="inp phone-f"><span aria-hidden="true">+7</span><input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="777 777 7777" aria-label="${esc(t('phoneLbl'))}, +7" value="${esc(formatPhone(G.phone))}"></label>
       <label class="check"><input type="checkbox" id="consent" ${G.consent?'checked':''}> <span>${esc(t('consent'))}</span></label>
       <div class="btns"><button type="button" class="btn" id="sendC" ${okP?'':'disabled'}>${esc(t('send'))}</button><button type="button" class="btn sec" id="noC">${esc(t('noThanks'))}</button></div>`
      :`<div class="muted">${esc(t('phoneOnly'))}</div><div class="btns"><button type="button" class="btn" id="yesC">${esc(t('yes'))}</button><button type="button" class="btn sec" id="noC">${esc(t('noThanks'))}</button></div>`}`;
@@ -305,8 +329,10 @@ document.addEventListener('click',async e=>{
   else if(id==='again'){Object.assign(G,{step:'rate',r:0,chips:[],comment:'',contact:null,phone:'',consent:false,rid:null,stored:null,saveOk:null});renderGuest()}
 });
 // телефон и согласие: кнопка «Отправить» активна, когда есть 10+ цифр и галочка
-function updContact(e){if(e.target.id!=='phone'&&e.target.id!=='consent')return;G.phone=$('#phone').value;G.consent=$('#consent').checked;const b=$('#sendC');if(b)b.disabled=!(G.phone.replace(/\D/g,'').length>=10&&G.consent)}
+function updContact(e){if(e.target.id!=='phone'&&e.target.id!=='consent')return;if(e.target.id==='phone'&&e.type==='input')phoneInput(e);G.consent=$('#consent').checked;const b=$('#sendC');if(b)b.disabled=!(G.phone.length===10&&G.consent)}
 document.addEventListener('input',updContact);document.addEventListener('change',updContact);
+// вставлен целый номер — заменяем всё, что было
+document.addEventListener('paste',e=>{if(e.target.id!=='phone')return;const s=e.clipboardData.getData('text');if(s.replace(/\D/g,'').length<10)return;e.preventDefault();G.phone=parsePhone(s);e.target.value=formatPhone(G.phone);updContact({target:e.target,type:'paste'})});
 
 // ===== Служебные экраны =====
 function nav(cur){return`<nav class="top-nav" aria-label="Разделы"><a href="#tags" ${cur==='tags'?'aria-current="page"':''}>${esc(t('navTags'))}</a><a href="#results" ${cur==='results'?'aria-current="page"':''}>${esc(t('navRes'))}</a><span class="sp"></span><span class="lang" role="group" aria-label="Язык / Тіл"><button type="button" data-l="kk" lang="kk" aria-pressed="${LANG==='kk'}">ҚАЗ</button><button type="button" data-l="ru" lang="ru" aria-pressed="${LANG==='ru'}">РУС</button></span></nav>`}
